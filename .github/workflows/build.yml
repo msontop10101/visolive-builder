@@ -1,0 +1,60 @@
+name: Build VisoLive pod image
+
+# Lives in a PUBLIC repo so GitHub Actions minutes are free and unlimited.
+# The private source (msontop10101/viso-remote) is cloned at build time with
+# SOURCE_REPO_TOKEN, so no code, models, or character images are ever public.
+# Secrets are never exposed in logs and fork PRs cannot read them.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to publish (e.g. v1, v2)'
+        required: true
+        default: 'v1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # The image is ~15-20GB; a stock runner has ~29GB free. Reclaim the
+      # preinstalled toolchains we do not need (~25GB) before building.
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android \
+                      /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+                      /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+
+      - name: Clone private source
+        run: |
+          git clone --depth 1 \
+            https://x-access-token:${{ secrets.SOURCE_REPO_TOKEN }}@github.com/msontop10101/viso-remote.git \
+            source
+          echo "Source checked out:"
+          ls source/product/pod
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./source
+          file: ./source/product/pod/Dockerfile
+          push: true
+          provenance: false
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/visolive-pod:${{ inputs.tag }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/visolive-pod:latest
+
+      - name: Report
+        run: |
+          df -h /
+          echo "Pushed ${{ secrets.DOCKERHUB_USERNAME }}/visolive-pod:${{ inputs.tag }}"
